@@ -1,3 +1,4 @@
+import { ciscRecordToCoreSection, isCiscRecordCoreAssignable, type CiscSectionRecord } from "../cisc-section-library-v05";
 import type { Level, SurfaceType, Vec3 } from "@linkoteq/structural-core";
 /** Source-only geometry. Never represent this as a validated Core StructuralModel. */
 export interface SapHandoff {
@@ -165,6 +166,40 @@ function importedSurfaceType(points: Vec3[]): SurfaceType {
   return "other";
 }
 
+function sectionKey(name: string) {
+  return name.trim().toUpperCase().replace(/\s+/g, "").replace(/×/g, "X").replace(/^HSS(?=\d)/, "HS");
+}
+
+function catalogSectionIndex(records: readonly CiscSectionRecord[]) {
+  const index = new Map<string, CiscSectionRecord | null>();
+  for (const record of records.filter(isCiscRecordCoreAssignable)) {
+    for (const alias of [record.id, record.designation, record.designation_metric, record.designation_imperial]) {
+      if (!alias) continue;
+      const key = sectionKey(alias);
+      if (!index.has(key)) index.set(key, record);
+      else if (index.get(key)?.id !== record.id) index.set(key, null);
+    }
+  }
+  return index;
+}
+
+function sourceSectionAssignments(rows: unknown) {
+  const assignments = new Map<string, {sourceId?: string; name: string}>();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || typeof row.sourceId !== "string") continue;
+    if (typeof row.sectionId === "string" && row.sectionId.trim()) {
+      assignments.set(row.sourceId, {sourceId: row.sectionId, name: row.sectionId.replace(/^sap2000:section:/, "")});
+      continue;
+    }
+    // Name-only S2K files can omit section definitions while assigning named profiles.
+    const prefix = "UNKNOWN_SECTION:" + row.sourceId + ":";
+    const diagnostic = Array.isArray(row.diagnostics) && row.diagnostics.find(
+      (value: unknown) => typeof value === "string" && value.startsWith(prefix));
+    if (diagnostic) assignments.set(row.sourceId, {name: diagnostic.slice(prefix.length)});
+  }
+  return assignments;
+}
+
 /**
  * Editable geometry projection. This is deliberately NOT an analytical import:
  * the immutable source archive, engineering assignments and fidelity diagnostics
@@ -173,15 +208,17 @@ function importedSurfaceType(points: Vec3[]): SurfaceType {
 export function projectSapGeometryForEditing(
   template: import("@linkoteq/structural-core").StructuralModel,
   handoff: SapHandoff,
+  catalog: readonly CiscSectionRecord[] = [],
 ): import("@linkoteq/structural-core").StructuralModel {
   const ids = new Map(handoff.geometryPreview.nodes.map((node, i) => [node.sourceId, "SAP-N-" + i]));
   const sourcePositions = new Map(handoff.geometryPreview.nodes.map(node => [node.sourceId,node.position]));
   const levels = importedLevels(handoff);
   const nearestLevel = (z:number) => levels.reduce((best,level) =>
     Math.abs(level.elevation-z)<Math.abs(best.elevation-z)?level:best,levels[0]).id;
-  // The editor needs catalog IDs for geometry tools, but these are NOT SAP assignments.
-  // Mark every proxy member explicitly so downstream analysis cannot mistake them
-  // for validated imported engineering properties.
+  const assignments = sourceSectionAssignments(handoff.geometryPreview.propertyAssignments);
+  const catalogIndex = catalogSectionIndex(catalog);
+  const sections = new Map(template.sections.map(section => [section.id, section]));
+  const usedCatalogIds = new Set<string>();
   const materialId = template.materials[0]?.id;
   const sectionId = template.sections[0]?.id;
   if (!materialId || !sectionId || !levels.length) throw new Error("SAP_EDITABLE_PROJECTION_REQUIRES_CATALOG_AND_LEVELS");
@@ -199,13 +236,22 @@ export function projectSapGeometryForEditing(
       const type: "beam"|"column"|"brace" =
         vertical > 1e-7 && horizontal > 1e-7 ? "brace" :
         vertical > horizontal ? "column" : "beam";
+      const source = assignments.get(member.sourceId);
+      const match = source ? catalogIndex.get(sectionKey(source.name)) : undefined;
+      if (match && !usedCatalogIds.has(match.id)) {
+        sections.set(match.id, ciscRecordToCoreSection(match));
+        usedCatalogIds.add(match.id);
+      }
       return {
         id:"SAP-M-"+i, type,
         startNodeId:ids.get(member.startNodeId)!,
         endNodeId:ids.get(member.endNodeId)!,
-        materialId,sectionId,
+        materialId,sectionId:match?.id ?? sectionId,
         levelId:nearestLevel(Math.max(a.z,b.z)),
         metadata:{sourceFormat:"SAP2000",sourceMemberId:member.sourceId,
+          ...(source ? {sourceSectionName:source.name} : {}),
+          ...(source?.sourceId ? {sourceSectionId:source.sourceId} : {}),
+          sectionCatalogMatch:match ? "matched" : "unresolved",
           sourceEngineeringAssignment:"unresolved",geometryOnly:true,
           engineeringValidationRequired:true},
       };
@@ -235,13 +281,13 @@ export function projectSapGeometryForEditing(
       sourceHash:handoff.sourceHash,
       sapSourceUnits:handoff.geometryPreview.sourceUnits,
       importGeometryStatus:"editable-unverified",
-      importedSectionMaterialAssignments:"unresolved-proxy-only",
+      importedSectionMaterialAssignments:usedCatalogIds.size ? "section-catalog-matches-material-unverified" : "unresolved-proxy-only",
       analysisReady:false,
     }},
     // A new SAP import replaces the previous model geometry. Never retain
     // unrelated native surfaces or load data from the template project.
     // SAP areas/loads must be mapped explicitly before they are editable.
-    nodes,members,levels,
+    nodes,members,levels,sections:[...sections.values()],
     surfaces,
     supports:[],
     diaphragms:[],
