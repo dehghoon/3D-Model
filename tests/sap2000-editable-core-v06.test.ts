@@ -233,3 +233,30 @@ test("Area rejects nonadjacent edge touch and overlap",()=>{
     type:"wall",boundaryNodeIds:["SAP-N-0","SAP-N-1","SAP-N-2","TEST-5","SAP-N-3","TEST-6"]
   }),/SELF_INTERSECTING|ZERO_PROJECTED_AREA/);
 });
+
+test("SAP imports bind each member to its approved catalog ID and retain the source ID across save/reopen", () => {
+  const source = handoff();
+  source.geometryPreview.members.push(
+    {sourceId:"F2",startNodeId:"2",endNodeId:"3",renderable:true},
+    {sourceId:"F3",startNodeId:"3",endNodeId:"4",renderable:true},
+  );
+  source.geometryPreview.propertyAssignments = [
+    {sourceId:"F2",diagnostics:["UNKNOWN_SECTION:F2:HSS203x203x13"]},
+    {sourceId:"F3",sectionId:"sap2000:section:Custom"},
+    {sourceId:"F1",sectionId:"sap2000:section:W460X158"},
+  ];
+  const catalog = ["W460x158","HS203x203x13"].map(designation => ({
+    id:"cisc-"+designation.toLowerCase(),designation,family:"steel",source:"CISC",
+    dataset_version:"fixture",units:{},properties:{
+      gross_area:1,moment_of_inertia_major:1,moment_of_inertia_minor:1,torsional_constant:1,
+    },
+  }));
+  const template = createStarterModelV06();
+  const imported = projectSapGeometryForEditing(template,source,catalog);
+  const model = readProjectV06(JSON.parse(JSON.stringify(imported)));
+  assert.deepEqual(model.members.map(m => m.sectionId),[catalog[0].id,catalog[1].id,template.sections[0].id]);
+  assert.equal(model.members[0].metadata?.sourceSectionId,"sap2000:section:W460X158");
+  assert.equal(model.members[2].metadata?.sourceSectionName,"Custom");
+  assert.equal(model.members[2].metadata?.sectionCatalogMatch,"unresolved");
+  assert.ok(model.sections.some(s => s.id === catalog[0].id));
+});

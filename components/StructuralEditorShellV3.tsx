@@ -1,5 +1,6 @@
 "use client";
 
+import { loadApprovedCiscSections } from "../lib/cisc-section-library-v05";
 import { getJoistDesignationCandidates, SJI_LOAD_TABLE_SOURCE } from "../lib/catalogs/sji-joist-designations";
 
 import { useEffect, useRef, useState } from "react";
@@ -97,7 +98,9 @@ export default function StructuralEditorShellV3() {
       const raw=await response.json();
       if (!response.ok) throw new Error(typeof raw.error==="string"?raw.error:raw.detail||"SAP2000 import failed");
       const handoff=readSapHandoff(raw);
-      const editable = projectSapGeometryForEditing(modelRef.current, handoff);
+      const catalog = await loadApprovedCiscSections().catch(() => null);
+      const editable = projectSapGeometryForEditing(modelRef.current, handoff, catalog?.sections);
+      if (!catalog) setSapImportError("Section catalog unavailable. Members use provisional sections. Retry import to match source sections.");
       applyModel(editable);
       setSapOriginalGeometry(editable);
       setSapHandoff(handoff);
@@ -519,6 +522,7 @@ export default function StructuralEditorShellV3() {
             <summary>Engineering mapping unverified · Import details</summary>
             <p>Imported geometry requires independent engineering verification before analysis or design.</p>
             {sapOriginalGeometry ? <p>Geometry changes: {JSON.stringify(auditSapGeometryEdits(model,sapOriginalGeometry))}</p> : null}
+            <p>Catalog section matches at import: {sapOriginalGeometry?.members.filter(member => member.metadata?.sectionCatalogMatch === "matched").length ?? 0} / {sapHandoff.geometryPreview.members.length}. Unmatched members use provisional sections.</p>
             <p>Source units: {sapHandoff.geometryPreview.sourceUnits || "unspecified"} · {model.levels.length} elevation guides</p>
             <button type="button" onClick={() => {
               const archive = sapHandoff.sourceArchive;
