@@ -5,6 +5,7 @@ import {
   type CiscSectionRecord,
 } from "./cisc-section-library-v05";
 import type { MaterialReferenceTemplateV05 } from "./material-reference-library-v05";
+import { assertPinnedCatalogReference } from "./sel01-catalog-pin";
 export const CORE_CATALOG_REF = "b1f25a6b735f4e3c586d4d8497298ebd6f656126";
 export const REQUESTED_FRAME_SECTIONS = {
   beam: "W310x32",
@@ -39,6 +40,7 @@ export async function loadFrameCatalogs(
     );
   const catalog = await catalogResponse.json();
   const dataset = await sectionResponse.json();
+  assertPinnedCatalogReference(catalog.ref, CORE_CATALOG_REF);
   if (
     !Array.isArray(catalog.locations) ||
     !Array.isArray(catalog.materials) ||
