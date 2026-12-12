@@ -400,6 +400,15 @@ export default function StructuralEditorShellV3() {
       </section> : null}
       {joistFirstPoint ? <p role="status">First point: ({joistFirstPoint.x.toFixed(2)}, {joistFirstPoint.y.toFixed(2)}, {joistFirstPoint.z.toFixed(2)}) — Pick second point</p> : null}
       {!joistBay && joistBayError ? <p role="status">{joistBayError}</p> : null}
+      <details aria-label="Drawings tools" style={{margin:"6px 12px",padding:"8px 12px",border:"1px solid #94a3b8",borderRadius:8}}>
+        <summary style={{cursor:"pointer",fontWeight:700}}>Drawings · Coming soon</summary>
+        <div role="group" aria-label="Drawing generation and export" style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10}}>
+          {["Generate structural plan","Generate elevation","Generate section","Dimensions & annotations","Drawing layers","Drawing editor","Export DXF / PDF"].map(label => (
+            <button key={label} type="button" disabled title="Not yet implemented or validated" style={{padding:"7px 10px",opacity:0.6}}>{label}</button>
+          ))}
+        </div>
+        <small>Drawing commands will be enabled individually after That Open compatibility and export tests pass.</small>
+      </details>
       {mode === "advanced" ? <nav className="architectToolstrip" aria-label="Add structural elements">
         {modelingTools.map((tool) => (
           <button
